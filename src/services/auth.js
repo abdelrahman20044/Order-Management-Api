@@ -20,7 +20,7 @@ const accessToken = (user) =>
 async function issue(db, user, family = randomUUID()) {
   const refresh = randomBytes(48).toString('base64url');
   await db.query(
-    "INSERT INTO refresh_tokens(user_id,token_hash,family_id,expires_at) VALUES(@p1,@p2,@p3,DATEADD(day,7,SYSUTCDATETIME()))",
+    'INSERT INTO refresh_tokens(user_id,token_hash,family_id,expires_at) VALUES(@p1,@p2,@p3,DATEADD(day,7,SYSUTCDATETIME()))',
     [user.id, hashToken(refresh), family],
   );
   return { user, accessToken: accessToken(user), refresh };
@@ -36,7 +36,10 @@ export async function login({ email, password }) {
   return issue(pool, await users.publicUser(user.id));
 }
 async function lockFamily(db, digest) {
-  const { rows } = await db.query('SELECT family_id FROM refresh_tokens WHERE token_hash=CONVERT(char(64),@p1)', [digest]);
+  const { rows } = await db.query(
+    'SELECT family_id FROM refresh_tokens WHERE token_hash=CONVERT(char(64),@p1)',
+    [digest],
+  );
   const family = rows[0]?.family_id;
   if (family) await lockTransaction(db, `orders:refresh:${family.toLowerCase()}`);
   return family;

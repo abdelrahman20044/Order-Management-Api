@@ -58,7 +58,9 @@ export function createPool(database = config.DB_NAME) {
       await connection.connect();
       const tx = connection.transaction();
       let rolledBack = false;
-      tx.on('rollback', () => { rolledBack = true; });
+      tx.on('rollback', () => {
+        rolledBack = true;
+      });
       await tx.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
       try {
         const result = await fn(executor(tx));
@@ -69,7 +71,11 @@ export function createPool(database = config.DB_NAME) {
           try {
             await tx.rollback();
           } catch (rollbackError) {
-            throw new AggregateError([error, rollbackError], 'SQL Server transaction rollback failed');
+            throw new AggregateError(
+              [error, rollbackError],
+              'SQL Server transaction rollback failed',
+              { cause: rollbackError },
+            );
           }
         }
         throw error;

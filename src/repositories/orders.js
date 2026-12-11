@@ -30,9 +30,8 @@ export async function list(q, user) {
   ];
   const where =
     '(@p1 IS NULL OR user_id=@p1) AND (@p2 IS NULL OR status=@p2) AND (@p3 IS NULL OR created_at >= @p3) AND (@p4 IS NULL OR created_at < @p4)';
-  const total = (
-    await pool.query(`SELECT COUNT(*) AS count FROM orders WHERE ${where}`, values)
-  ).rows[0].count;
+  const total = (await pool.query(`SELECT COUNT(*) AS count FROM orders WHERE ${where}`, values))
+    .rows[0].count;
   const data = (
     await pool.query(
       `SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC,id OFFSET @p6 ROWS FETCH NEXT @p5 ROWS ONLY`,

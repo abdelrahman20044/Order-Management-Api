@@ -3,7 +3,9 @@ import { requireFound } from '../errors.js';
 export const categories = async () =>
   (await pool.query('SELECT * FROM categories WHERE active=1 ORDER BY name')).rows;
 export async function category(id) {
-  return requireFound((await pool.query('SELECT * FROM categories WHERE id=@p1 AND active=1', [id])).rows[0]);
+  return requireFound(
+    (await pool.query('SELECT * FROM categories WHERE id=@p1 AND active=1', [id])).rows[0],
+  );
 }
 export async function saveCategory(id, { name, active }) {
   return requireFound(
@@ -19,11 +21,16 @@ export async function saveCategory(id, { name, active }) {
 }
 export async function deleteCategory(id) {
   requireFound(
-    (await pool.query('UPDATE categories SET active=0 OUTPUT inserted.id WHERE id=@p1', [id])).rows[0],
+    (await pool.query('UPDATE categories SET active=0 OUTPUT inserted.id WHERE id=@p1', [id]))
+      .rows[0],
   );
 }
 export async function products(q) {
-  const values = [q.q ? `%${q.q.replaceAll('[', '[[]')}%` : null, q.category_id ?? null, q.available === undefined ? null : q.available === 'true'];
+  const values = [
+    q.q ? `%${q.q.replaceAll('[', '[[]')}%` : null,
+    q.category_id ?? null,
+    q.available === undefined ? null : q.available === 'true',
+  ];
   const where = `p.active=1 AND c.active=1 AND (@p1 IS NULL OR p.name COLLATE Latin1_General_100_CI_AS_SC LIKE @p1 OR p.description COLLATE Latin1_General_100_CI_AS_SC LIKE @p1) AND (@p2 IS NULL OR p.category_id=@p2) AND (@p3 IS NULL OR CASE WHEN p.stock>0 THEN 1 ELSE 0 END=@p3)`;
   const total = (
     await pool.query(
@@ -66,6 +73,7 @@ export async function saveProduct(id, p) {
 }
 export async function deleteProduct(id) {
   requireFound(
-    (await pool.query('UPDATE products SET active=0 OUTPUT inserted.id WHERE id=@p1', [id])).rows[0],
+    (await pool.query('UPDATE products SET active=0 OUTPUT inserted.id WHERE id=@p1', [id]))
+      .rows[0],
   );
 }

@@ -55,8 +55,14 @@ export async function customerOrders(id, q) {
       `SELECT id,status,CONVERT(varchar(20),total_cents) AS total_cents,created_at FROM orders
        WHERE user_id=@p1 AND (@p2 IS NULL OR status=@p2) AND ${dateRange('created_at', '@p3', '@p4')}
        ORDER BY created_at DESC,id OFFSET @p6 ROWS FETCH NEXT @p5 ROWS ONLY`,
-      [id, q.status ?? null, q.from ? new Date(q.from) : null, q.to ? new Date(q.to) : null,
-       q.limit, (q.page - 1) * q.limit],
+      [
+        id,
+        q.status ?? null,
+        q.from ? new Date(q.from) : null,
+        q.to ? new Date(q.to) : null,
+        q.limit,
+        (q.page - 1) * q.limit,
+      ],
     )
   ).rows;
 }

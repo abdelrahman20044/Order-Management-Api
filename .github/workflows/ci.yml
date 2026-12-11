@@ -32,16 +32,6 @@ jobs:
             echo "SEED_PASSWORD=$seed_password"
           } >> "$GITHUB_ENV"
       - run: npm ci
-      - name: Format migration files and retain the resulting patch
-        run: |
-          npm run format
-          node --input-type=module <<'NODE'
-          import { execFileSync } from 'node:child_process';
-          import { gzipSync } from 'node:zlib';
-          const patch = execFileSync('git', ['diff', '--', '.', ':(exclude).github/workflows/ci.yml']);
-          const data = gzipSync(patch).toString('base64');
-          for (const [i, line] of data.match(/.{1,1000}/g).entries()) console.log('FORMAT_DELTA ' + i + ' ' + line);
-          NODE
       - run: npm run lint
       - run: npm run format:check
       - run: npm run docs:check

@@ -28,8 +28,7 @@ const buy = (quantity = 1, p = product) =>
   api('post', '/orders').send({ items: [{ product_id: p.id, quantity }] });
 const stock = async (id) =>
   (await pool.query('SELECT stock FROM products WHERE id=@p1', [id])).rows[0].stock;
-const count = async (table) =>
-  (await pool.query(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n;
+const count = async (table) => (await pool.query(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n;
 beforeAll(async () => {
   hash = await bcrypt.hash(password, 12);
   await pool.query('SELECT 1');
@@ -39,15 +38,13 @@ beforeEach(async () => {
     'DELETE FROM inventory_movements; DELETE FROM order_items; DELETE FROM orders; DELETE FROM refresh_tokens; DELETE FROM products; DELETE FROM categories; DELETE FROM users;',
   );
   for (const [role, id] of Object.entries(ids))
-    await pool.query('INSERT INTO users(id,name,email,password_hash,role) VALUES(@p1,@p2,@p3,@p4,@p5)', [
-      id,
-      role,
-      `${role}@example.com`,
-      hash,
-      role === 'admin' ? 'admin' : 'customer',
-    ]);
-  category = (await pool.query("INSERT INTO categories(name) OUTPUT inserted.* VALUES('Electronics')"))
-    .rows[0];
+    await pool.query(
+      'INSERT INTO users(id,name,email,password_hash,role) VALUES(@p1,@p2,@p3,@p4,@p5)',
+      [id, role, `${role}@example.com`, hash, role === 'admin' ? 'admin' : 'customer'],
+    );
+  category = (
+    await pool.query("INSERT INTO categories(name) OUTPUT inserted.* VALUES('Electronics')")
+  ).rows[0];
   product = (
     await pool.query(
       "INSERT INTO products(category_id,name,price_cents,stock) OUTPUT inserted.* VALUES(@p1,'Mouse',2500,5)",
@@ -115,7 +112,9 @@ describe('authentication and permissions', () => {
     expect((await request(app).post('/api/auth/refresh').set('Cookie', next)).status).toBe(401);
   });
   test('concurrent refreshes leave a replayed family revoked', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'customer@example.com', password });
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'customer@example.com', password });
     const cookie = login.headers['set-cookie'][0].split(';')[0];
     const results = await Promise.all(
       Array.from({ length: 2 }, () => request(app).post('/api/auth/refresh').set('Cookie', cookie)),
@@ -150,7 +149,7 @@ describe('authentication and permissions', () => {
     const again = await request(app)
       .post('/api/auth/login')
       .send({ email: 'customer@example.com', password });
-    await pool.query("UPDATE refresh_tokens SET expires_at=DATEADD(second,-1,SYSUTCDATETIME())");
+    await pool.query('UPDATE refresh_tokens SET expires_at=DATEADD(second,-1,SYSUTCDATETIME())');
     expect(
       (
         await request(app)
@@ -215,14 +214,21 @@ describe('catalog, validation and inventory', () => {
   test('editing deactivated catalog entries preserves their status unless explicitly reactivated', async () => {
     await api('delete', `/products/${product.id}`, 'admin');
     const updated = await api('put', `/products/${product.id}`, 'admin').send({
-      category_id: category.id, name: 'Updated product', price_cents: 2500,
+      category_id: category.id,
+      name: 'Updated product',
+      price_cents: 2500,
     });
     expect(updated.body.active).toBe(false);
     expect((await api('get', `/products/${product.id}`)).status).toBe(404);
     await api('delete', `/categories/${category.id}`, 'admin');
-    const hidden = await api('put', `/categories/${category.id}`, 'admin').send({ name: 'Updated category' });
+    const hidden = await api('put', `/categories/${category.id}`, 'admin').send({
+      name: 'Updated category',
+    });
     expect(hidden.body.active).toBe(false);
-    const active = await api('put', `/categories/${category.id}`, 'admin').send({ name: 'Updated category', active: true });
+    const active = await api('put', `/categories/${category.id}`, 'admin').send({
+      name: 'Updated category',
+      active: true,
+    });
     expect(active.body.active).toBe(true);
     expect((await api('get', `/categories/${category.id}`)).status).toBe(200);
   });
@@ -275,7 +281,10 @@ describe('catalog, validation and inventory', () => {
     ).toBe(409);
     expect(await stock(product.id)).toBe(8);
     expect(await count('inventory_movements')).toBe(1);
-    expect((await api('post', `/products/${product.id}/inventory`, 'admin').send({ quantity: 2 })).status).toBe(200);
+    expect(
+      (await api('post', `/products/${product.id}/inventory`, 'admin').send({ quantity: 2 }))
+        .status,
+    ).toBe(200);
     expect(await count('inventory_movements')).toBe(2);
   });
   test('returns consistent errors, request IDs, security headers and database health', async () => {
@@ -353,9 +362,7 @@ describe('transactional orders', () => {
       expect(await count('order_items')).toBe(0);
       expect(await count('inventory_movements')).toBe(0);
     } finally {
-      await pool.query(
-        'DROP TRIGGER test_sale_failure',
-      );
+      await pool.query('DROP TRIGGER test_sale_failure');
     }
     const retry = await api('post', '/orders')
       .set('Idempotency-Key', 'late-failure')

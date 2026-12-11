@@ -39,7 +39,13 @@ try {
       const p = (
         await db.query(
           'INSERT INTO products(category_id,name,description,price_cents,stock) OUTPUT inserted.* VALUES(@p1,@p2,@p3,@p4,@p5)',
-          [categoryIds[category], name, `Quality ${name.toLowerCase()} for everyday use`, price, stock],
+          [
+            categoryIds[category],
+            name,
+            `Quality ${name.toLowerCase()} for everyday use`,
+            price,
+            stock,
+          ],
         )
       ).rows[0];
       products.push(p);
@@ -49,7 +55,12 @@ try {
       );
     }
     for (let i = 0; i < 4; i++) {
-      const o = await create([{ product_id: products[i].id, quantity: i + 1 }], customers[i % 2], undefined, db);
+      const o = await create(
+        [{ product_id: products[i].id, quantity: i + 1 }],
+        customers[i % 2],
+        undefined,
+        db,
+      );
       if (i < 2)
         for (const state of ['CONFIRMED', 'SHIPPED', 'DELIVERED'])
           await changeStatus(o.id, state, admin, db);

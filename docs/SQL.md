@@ -20,12 +20,12 @@ The service enforces total = SUM(line quantity × line snapshot price) inside a 
 | ---------------------------------------------------------- | ------------------------------------------------------------ |
 | users(email), categories(name) unique                      | Identity/name lookup and conflict prevention                 |
 | products(category_id)                                      | Category filtering and FK access                             |
-| products(price_cents,id) WHERE active=1                      | Active-price browsing; JOIN still checks category visibility |
+| products(price_cents,id) WHERE active=1                    | Active-price browsing; JOIN still checks category visibility |
 | orders(user_id,created_at DESC,id)                         | Customer-scoped history and page order                       |
 | orders(status,created_at,id)                               | Creation-based status reports                                |
 | order_items(order_id,product_id) unique                    | One product per order; item retrieval by order               |
 | order_items(product_id)                                    | Product sales aggregation and FK checks                      |
-| inventory(order_id,product_id,reason) filtered unique               | At most one sale/restoration per product and order           |
+| inventory(order_id,product_id,reason) filtered unique      | At most one sale/restoration per product and order           |
 | inventory(product_id,created_at DESC), actor_id            | Product audit and actor FK operations                        |
 | refresh(token_hash) unique, family_id, user_id, expires_at | Lookup, replay revocation, FK and expiry maintenance         |
 

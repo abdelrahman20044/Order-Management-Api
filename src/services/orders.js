@@ -92,9 +92,7 @@ export async function changeStatus(id, next, user, existingTransaction) {
     if (!transitions[order.status].includes(next))
       throw new AppError(409, `Cannot transition ${order.status} to ${next}`, 'INVALID_TRANSITION');
     if (next === 'CANCELLED') {
-      const items = (
-        await db.query('SELECT * FROM order_items WHERE order_id=@p1', [id])
-      ).rows;
+      const items = (await db.query('SELECT * FROM order_items WHERE order_id=@p1', [id])).rows;
       items.sort((a, b) => a.product_id.localeCompare(b.product_id));
       for (const item of items) {
         const updated = await db.query(

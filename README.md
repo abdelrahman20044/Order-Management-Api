@@ -67,20 +67,20 @@ Compose binds the API and SQL Server to loopback, uses the local self-signed dat
 
 ### Environment variables
 
-| Variable | Purpose |
-| --- | --- |
-| `DB_HOST` | SQL Server hostname. Default `localhost`. |
-| `DB_PORT` | SQL Server port. Default `1433`. |
-| `DB_NAME` | Database name. Default `orders`. |
-| `DB_USER` | SQL Server login. Compose uses the disposable development `sa` account. |
-| `DB_PASSWORD` | SQL Server login password. Use a strong unique value. |
+| Variable                      | Purpose                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `DB_HOST`                     | SQL Server hostname. Default `localhost`.                                |
+| `DB_PORT`                     | SQL Server port. Default `1433`.                                         |
+| `DB_NAME`                     | Database name. Default `orders`.                                         |
+| `DB_USER`                     | SQL Server login. Compose uses the disposable development `sa` account.  |
+| `DB_PASSWORD`                 | SQL Server login password. Use a strong unique value.                    |
 | `DB_TRUST_SERVER_CERTIFICATE` | Defaults to `false`. Set `true` only for local self-signed certificates. |
-| `JWT_SECRET` | At least 32 characters of cryptographically random material. |
-| `NODE_ENV` | development, test or production. Defaults to development. |
-| `PORT` | API port for host-side commands. Default `3000`. |
-| `CORS_ORIGINS` | Comma-separated browser origins. Default `http://localhost:3000`. |
-| `LOG_LEVEL` | Pino level. Default info. |
-| `SEED_PASSWORD` | Development seed password, 12–72 UTF-8 bytes. |
+| `JWT_SECRET`                  | At least 32 characters of cryptographically random material.             |
+| `NODE_ENV`                    | development, test or production. Defaults to development.                |
+| `PORT`                        | API port for host-side commands. Default `3000`.                         |
+| `CORS_ORIGINS`                | Comma-separated browser origins. Default `http://localhost:3000`.        |
+| `LOG_LEVEL`                   | Pino level. Default info.                                                |
+| `SEED_PASSWORD`               | Development seed password, 12–72 UTF-8 bytes.                            |
 
 ## API reference
 
@@ -93,7 +93,7 @@ All API routes start with `/api`. Use `Authorization: Bearer <accessToken>` for 
 | POST         | `/auth/refresh`                  | Cookie, limited   | Rotate refresh token                                         |
 | POST         | `/auth/logout`                   | Cookie, limited   | Revoke refresh family, clear cookie                          |
 | GET          | `/auth/me`                       | Signed in         | Current public user                                          |
-| GET          | `/categories`, `/categories/:id` | Public            | List and view active categories    |
+| GET          | `/categories`, `/categories/:id` | Public            | List and view active categories                              |
 | POST         | `/categories`                    | Admin             | name, optional active                                        |
 | PUT / DELETE | `/categories/:id`                | Admin             | Full update / deactivate                                     |
 | GET          | `/products`                      | Public            | Search, filter, paginate and sort active catalog             |
