@@ -36,6 +36,7 @@ jobs:
       - run: npm run format:check
       - run: npm run docs:check
       - name: Start SQL Server, migrations and API through Compose
+        id: database
         run: |
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 180
@@ -45,9 +46,12 @@ jobs:
           npm run migrate
           npm run seed
           npm run seed
+      - name: Verify estimated SQL Server query plans
+        run: |
           npm run explain > /tmp/orders-plans.xml
           grep -q ShowPlanXML /tmp/orders-plans.xml
       - name: Run integration tests against SQL Server
+        if: ${{ !cancelled() && steps.database.outcome == 'success' }}
         run: npm run test:coverage
       - name: Show container status on failure
         if: failure()
