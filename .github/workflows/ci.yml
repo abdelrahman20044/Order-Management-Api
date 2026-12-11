@@ -1,26 +1,69 @@
-name: Resolve SQL Server dependencies
-on: [push]
+name: API CI
+on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  lockfile:
+  integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DB_NAME: orders_test
+      DB_HOST: 127.0.0.1
+      DB_USER: sa
+      DB_TRUST_SERVER_CERTIFICATE: 'true'
+      LOG_LEVEL: silent
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --package-lock-only --ignore-scripts
-      - name: Record dependency changes
+          cache: npm
+      - name: Generate disposable database and application credentials
         run: |
+          sql_password="Ci9!$(openssl rand -hex 24)"
+          jwt_secret="$(openssl rand -hex 32)"
+          seed_password="$(openssl rand -hex 24)"
+          for secret in "$sql_password" "$jwt_secret" "$seed_password"; do
+            echo "::add-mask::$secret"
+          done
+          {
+            echo "DB_PASSWORD=$sql_password"
+            echo "JWT_SECRET=$jwt_secret"
+            echo "SEED_PASSWORD=$seed_password"
+          } >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Format migration files and retain the resulting patch
+        run: |
+          npm run format
           node --input-type=module <<'NODE'
-          import fs from 'node:fs';
           import { execFileSync } from 'node:child_process';
           import { gzipSync } from 'node:zlib';
-          const baseline = JSON.parse(execFileSync('git', ['show', 'HEAD:package-lock.json']));
-          const lock = JSON.parse(fs.readFileSync('package-lock.json'));
-          const removed = Object.keys(baseline.packages).filter((key) => !(key in lock.packages));
-          const updated = Object.entries(lock.packages).filter(([key, val]) => JSON.stringify(baseline.packages[key]) !== JSON.stringify(val));
-          const delta = gzipSync(JSON.stringify({ name: lock.name, removed, updated })).toString('base64');
-          for (const [index, line] of delta.match(/.{1,1000}/g).entries()) console.log('LOCK_DELTA ' + index + ' ' + line);
+          const patch = execFileSync('git', ['diff', '--', '.', ':(exclude).github/workflows/ci.yml']);
+          const data = gzipSync(patch).toString('base64');
+          for (const [i, line] of data.match(/.{1,1000}/g).entries()) console.log('FORMAT_DELTA ' + i + ' ' + line);
           NODE
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run docs:check
+      - name: Start SQL Server, migrations and API through Compose
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+          curl --fail --silent --show-error http://127.0.0.1:3000/health
+      - name: Verify repeatable migration and development seed
+        run: |
+          npm run migrate
+          npm run seed
+          npm run seed
+          npm run explain > /tmp/orders-plans.xml
+          grep -q ShowPlanXML /tmp/orders-plans.xml
+      - name: Run integration tests against SQL Server
+        run: npm run test:coverage
+      - name: Show container status on failure
+        if: failure()
+        run: docker compose ps -a
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage/

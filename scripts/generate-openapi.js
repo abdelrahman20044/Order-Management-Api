@@ -6,7 +6,7 @@ const uuid = str({ format: 'uuid' }),
   bool = { type: 'boolean' },
   money = str({
     pattern: '^[0-9]+$',
-    description: 'Integer cents serialized as a decimal string (PostgreSQL bigint).',
+    description: 'Integer cents serialized as a decimal string (SQL Server bigint).',
   });
 const obj = (properties, required = Object.keys(properties)) => ({
   type: 'object',
@@ -131,7 +131,8 @@ const schemas = {
     id: uuid,
     name: str(),
     order_count: int(0),
-    lifetime_revenue_cents: money,
+    revenue_cents: money,
+    lifetime_revenue_cents: { ...money, deprecated: true },
     last_order_at: str({ format: 'date-time', nullable: true }),
   }),
   CustomerOrder: obj({
@@ -365,10 +366,10 @@ route('get', '/reports/customers/{id}/orders', 'Customer purchase history (admin
 const spec = {
   openapi: '3.0.3',
   info: {
-    title: 'Order Management API',
+    title: 'Order Management System',
     version: '1.0.0',
     description:
-      'Integer cents, raw PostgreSQL, atomic stock and refresh rotation. Admin operations require current database role=admin. See README for full operational semantics.',
+      'Integer cents, parameterized SQL Server queries, atomic stock and refresh rotation. Admin operations require current database role=admin. See README for full operational semantics.',
   },
   servers: [
     { url: 'http://localhost:3000', description: 'Local development (use HTTPS in production)' },

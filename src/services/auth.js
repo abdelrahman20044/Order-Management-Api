@@ -2,7 +2,7 @@ import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { pool, transaction } from '../db.js';
+import { pool, transaction, lockTransaction } from '../db.js';
 import * as users from '../repositories/users.js';
 import { AppError } from '../errors.js';
 export const hashToken = (t) => createHash('sha256').update(t).digest('hex');
@@ -20,7 +20,7 @@ const accessToken = (user) =>
 async function issue(db, user, family = randomUUID()) {
   const refresh = randomBytes(48).toString('base64url');
   await db.query(
-    "INSERT INTO refresh_tokens(user_id,token_hash,family_id,expires_at) VALUES($1,$2,$3,now()+interval '7 days')",
+    "INSERT INTO refresh_tokens(user_id,token_hash,family_id,expires_at) VALUES(@p1,@p2,@p3,DATEADD(day,7,SYSUTCDATETIME()))",
     [user.id, hashToken(refresh), family],
   );
   return { user, accessToken: accessToken(user), refresh };
@@ -35,32 +35,47 @@ export async function login({ email, password }) {
   if (!user || !valid) throw invalid();
   return issue(pool, await users.publicUser(user.id));
 }
+async function lockFamily(db, digest) {
+  const { rows } = await db.query('SELECT family_id FROM refresh_tokens WHERE token_hash=CONVERT(char(64),@p1)', [digest]);
+  const family = rows[0]?.family_id;
+  if (family) await lockTransaction(db, `orders:refresh:${family.toLowerCase()}`);
+  return family;
+}
+
+async function revokeFamily(db, family) {
+  await db.query(
+    'UPDATE refresh_tokens SET revoked_at=SYSUTCDATETIME() WHERE family_id=@p1 AND revoked_at IS NULL',
+    [family],
+  );
+}
+
 export async function rotate(token) {
   if (!token) throw invalid();
+  const digest = hashToken(token);
   const result = await transaction(async (db) => {
-    const row = (
-      await db.query('SELECT * FROM refresh_tokens WHERE token_hash=$1 FOR UPDATE', [
-        hashToken(token),
-      ])
-    ).rows[0];
+    const family = await lockFamily(db, digest);
+    if (!family) return null;
+    const { rows } = await db.query(
+      'SELECT id,user_id,revoked_at,CASE WHEN expires_at<=SYSUTCDATETIME() THEN 1 ELSE 0 END AS expired FROM refresh_tokens WHERE token_hash=CONVERT(char(64),@p1)',
+      [digest],
+    );
+    const row = rows[0];
     if (!row) return null;
-    if (row.revoked_at || row.expires_at <= new Date()) {
-      await db.query(
-        'UPDATE refresh_tokens SET revoked_at=coalesce(revoked_at,now()) WHERE family_id=$1',
-        [row.family_id],
-      );
+    if (row.revoked_at || row.expired) {
+      await revokeFamily(db, family);
       return null; // Commit family revocation before rejecting replay.
     }
-    await db.query('UPDATE refresh_tokens SET revoked_at=now() WHERE id=$1', [row.id]);
-    return issue(db, await users.publicUser(row.user_id, db), row.family_id);
+    await db.query('UPDATE refresh_tokens SET revoked_at=SYSUTCDATETIME() WHERE id=@p1', [row.id]);
+    return issue(db, await users.publicUser(row.user_id, db), family);
   });
   if (!result) throw invalid();
   return result;
 }
+
 export async function logout(token) {
-  if (token)
-    await pool.query(
-      'UPDATE refresh_tokens SET revoked_at=coalesce(revoked_at,now()) WHERE family_id=(SELECT family_id FROM refresh_tokens WHERE token_hash=$1)',
-      [hashToken(token)],
-    );
+  if (!token) return;
+  await transaction(async (db) => {
+    const family = await lockFamily(db, hashToken(token));
+    if (family) await revokeFamily(db, family);
+  });
 }
