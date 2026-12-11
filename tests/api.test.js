@@ -516,10 +516,10 @@ describe('report date boundaries and rate limiting', () => {
   });
   test('uses offset-aware report bounds below one millisecond', async () => {
     const order = (await buy()).body;
-    for (const status of ['CONFIRMED', 'SHIPPED', 'DELIVERED'])
-      expect(
-        (await api('patch', `/orders/${order.id}/status`, 'admin').send({ status })).status,
-      ).toBe(200);
+    for (const status of ['CONFIRMED', 'SHIPPED', 'DELIVERED']) {
+      const response = await api('patch', `/orders/${order.id}/status`, 'admin').send({ status });
+      expect(response.status).toBe(200);
+    }
     await pool.query("UPDATE orders SET delivered_at='2025-01-01T00:00:00.0004567' WHERE id=@p1", [
       order.id,
     ]);
