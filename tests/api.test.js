@@ -7,7 +7,7 @@ import { app } from '../src/app.js';
 import { pool } from '../src/db.js';
 import { config } from '../src/config.js';
 // Destructive fixture reset must never target a normal application database.
-if (config.NODE_ENV !== 'test' || !new URL(config.DATABASE_URL).pathname.endsWith('_test'))
+if (config.NODE_ENV !== 'test' || !config.DB_NAME.endsWith('_test'))
   throw new Error('Tests require NODE_ENV=test and a database name ending in _test');
 const ids = { admin: randomUUID(), customer: randomUUID(), other: randomUUID() };
 const password = 'Test-only-password123!';
@@ -27,36 +27,33 @@ const api = (method, path, role = 'customer') => {
 const buy = (quantity = 1, p = product) =>
   api('post', '/orders').send({ items: [{ product_id: p.id, quantity }] });
 const stock = async (id) =>
-  (await pool.query('SELECT stock FROM products WHERE id=$1', [id])).rows[0].stock;
-const count = async (table) =>
-  (await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+  (await pool.query('SELECT stock FROM products WHERE id=@p1', [id])).rows[0].stock;
+const count = async (table) => (await pool.query(`SELECT COUNT(*) AS n FROM ${table}`)).rows[0].n;
 beforeAll(async () => {
   hash = await bcrypt.hash(password, 12);
   await pool.query('SELECT 1');
 });
 beforeEach(async () => {
   await pool.query(
-    'TRUNCATE inventory_movements,order_items,orders,refresh_tokens,products,categories,users CASCADE',
+    'DELETE FROM inventory_movements; DELETE FROM order_items; DELETE FROM orders; DELETE FROM refresh_tokens; DELETE FROM products; DELETE FROM categories; DELETE FROM users;',
   );
   for (const [role, id] of Object.entries(ids))
-    await pool.query('INSERT INTO users(id,name,email,password_hash,role) VALUES($1,$2,$3,$4,$5)', [
-      id,
-      role,
-      `${role}@example.com`,
-      hash,
-      role === 'admin' ? 'admin' : 'customer',
-    ]);
-  category = (await pool.query("INSERT INTO categories(name) VALUES('Electronics') RETURNING *"))
-    .rows[0];
+    await pool.query(
+      'INSERT INTO users(id,name,email,password_hash,role) VALUES(@p1,@p2,@p3,@p4,@p5)',
+      [id, role, `${role}@example.com`, hash, role === 'admin' ? 'admin' : 'customer'],
+    );
+  category = (
+    await pool.query("INSERT INTO categories(name) OUTPUT inserted.* VALUES('Electronics')")
+  ).rows[0];
   product = (
     await pool.query(
-      "INSERT INTO products(category_id,name,price_cents,stock) VALUES($1,'Mouse',2500,5) RETURNING *",
+      "INSERT INTO products(category_id,name,price_cents,stock) OUTPUT inserted.* VALUES(@p1,'Mouse',2500,5)",
       [category.id],
     )
   ).rows[0];
   second = (
     await pool.query(
-      "INSERT INTO products(category_id,name,price_cents,stock) VALUES($1,'Keyboard',6500,4) RETURNING *",
+      "INSERT INTO products(category_id,name,price_cents,stock) OUTPUT inserted.* VALUES(@p1,'Keyboard',6500,4)",
       [category.id],
     )
   ).rows[0];
@@ -114,6 +111,18 @@ describe('authentication and permissions', () => {
     expect((await request(app).post('/api/auth/refresh').set('Cookie', cookie)).status).toBe(401);
     expect((await request(app).post('/api/auth/refresh').set('Cookie', next)).status).toBe(401);
   });
+  test('concurrent refreshes leave a replayed family revoked', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'customer@example.com', password });
+    const cookie = login.headers['set-cookie'][0].split(';')[0];
+    const results = await Promise.all(
+      Array.from({ length: 2 }, () => request(app).post('/api/auth/refresh').set('Cookie', cookie)),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    const next = results.find((r) => r.status === 200).headers['set-cookie'][0].split(';')[0];
+    expect((await request(app).post('/api/auth/refresh').set('Cookie', next)).status).toBe(401);
+  });
   test('rejects bad credentials, expired refresh and disallowed origins; logout revokes', async () => {
     expect(
       (
@@ -140,7 +149,7 @@ describe('authentication and permissions', () => {
     const again = await request(app)
       .post('/api/auth/login')
       .send({ email: 'customer@example.com', password });
-    await pool.query("UPDATE refresh_tokens SET expires_at=now()-interval '1 second'");
+    await pool.query('UPDATE refresh_tokens SET expires_at=DATEADD(second,-1,SYSUTCDATETIME())');
     expect(
       (
         await request(app)
@@ -171,6 +180,7 @@ describe('catalog, validation and inventory', () => {
     ).toBe('Kitchen');
     expect((await api('delete', `/categories/${c.body.id}`, 'admin')).status).toBe(200);
     expect((await api('get', '/categories')).body.map((c) => c.name)).not.toContain('Kitchen');
+    expect((await api('get', `/categories/${c.body.id}`)).status).toBe(404);
     await api('delete', `/categories/${category.id}`, 'admin');
     expect((await api('get', '/products')).body.total).toBe(0);
     expect((await buy()).status).toBe(409);
@@ -200,6 +210,27 @@ describe('catalog, validation and inventory', () => {
     ).toBe(2300);
     await api('delete', `/products/${p.body.id}`, 'admin');
     expect((await api('get', `/products/${p.body.id}`)).status).toBe(404);
+  });
+  test('editing deactivated catalog entries preserves their status unless explicitly reactivated', async () => {
+    await api('delete', `/products/${product.id}`, 'admin');
+    const updated = await api('put', `/products/${product.id}`, 'admin').send({
+      category_id: category.id,
+      name: 'Updated product',
+      price_cents: 2500,
+    });
+    expect(updated.body.active).toBe(false);
+    expect((await api('get', `/products/${product.id}`)).status).toBe(404);
+    await api('delete', `/categories/${category.id}`, 'admin');
+    const hidden = await api('put', `/categories/${category.id}`, 'admin').send({
+      name: 'Updated category',
+    });
+    expect(hidden.body.active).toBe(false);
+    const active = await api('put', `/categories/${category.id}`, 'admin').send({
+      name: 'Updated category',
+      active: true,
+    });
+    expect(active.body.active).toBe(true);
+    expect((await api('get', `/categories/${category.id}`)).status).toBe(200);
   });
   test('rejects invalid IDs, unsupported sort, floats, excessive quantities and client prices', async () => {
     for (const url of [
@@ -250,6 +281,11 @@ describe('catalog, validation and inventory', () => {
     ).toBe(409);
     expect(await stock(product.id)).toBe(8);
     expect(await count('inventory_movements')).toBe(1);
+    expect(
+      (await api('post', `/products/${product.id}/inventory`, 'admin').send({ quantity: 2 }))
+        .status,
+    ).toBe(200);
+    expect(await count('inventory_movements')).toBe(2);
   });
   test('returns consistent errors, request IDs, security headers and database health', async () => {
     const r = await request(app).get('/health');
@@ -279,7 +315,7 @@ describe('transactional orders', () => {
     expect(r.body.items).toHaveLength(2);
     expect(await stock(product.id)).toBe(3);
     expect(await count('inventory_movements')).toBe(2);
-    await pool.query("UPDATE products SET price_cents=9999,name='Changed' WHERE id=$1", [
+    await pool.query("UPDATE products SET price_cents=9999,name='Changed' WHERE id=@p1", [
       product.id,
     ]);
     const old = await api('get', `/orders/${r.body.id}`);
@@ -300,7 +336,7 @@ describe('transactional orders', () => {
       ).status,
     ).toBe(409);
     expect((await buy(1, { id: randomUUID() })).status).toBe(404);
-    await pool.query('UPDATE products SET active=false WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET active=0 WHERE id=@p1', [product.id]);
     expect((await buy()).status).toBe(409);
     expect(await stock(product.id)).toBe(5);
     expect(await count('orders')).toBe(0);
@@ -308,12 +344,11 @@ describe('transactional orders', () => {
     expect(await count('inventory_movements')).toBe(0);
   });
   test('rolls back stock, order and items when a later inventory insert fails', async () => {
-    await pool.query(
-      "CREATE FUNCTION test_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.reason='SALE' THEN RAISE EXCEPTION 'injected test failure'; END IF; RETURN NEW; END $$",
-    );
-    await pool.query(
-      'CREATE TRIGGER test_sale_failure BEFORE INSERT ON inventory_movements FOR EACH ROW EXECUTE FUNCTION test_fail_sale()',
-    );
+    await pool.batch(`
+      CREATE TRIGGER test_sale_failure ON inventory_movements AFTER INSERT AS
+      IF EXISTS (SELECT 1 FROM inserted WHERE reason='SALE')
+        THROW 50003, 'injected test failure', 1;
+    `);
     try {
       expect(
         (
@@ -327,9 +362,7 @@ describe('transactional orders', () => {
       expect(await count('order_items')).toBe(0);
       expect(await count('inventory_movements')).toBe(0);
     } finally {
-      await pool.query(
-        'DROP TRIGGER test_sale_failure ON inventory_movements; DROP FUNCTION test_fail_sale()',
-      );
+      await pool.query('DROP TRIGGER test_sale_failure');
     }
     const retry = await api('post', '/orders')
       .set('Idempotency-Key', 'late-failure')
@@ -339,7 +372,7 @@ describe('transactional orders', () => {
     expect(await stock(product.id)).toBe(4);
   });
   test('concurrent last-unit purchases cannot oversell', async () => {
-    await pool.query('UPDATE products SET stock=1 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=1 WHERE id=@p1', [product.id]);
     const results = await Promise.all([buy(), buy(), buy(), buy()]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
     expect(await stock(product.id)).toBe(0);
@@ -378,7 +411,7 @@ describe('transactional orders', () => {
     expect(
       (
         await pool.query(
-          "SELECT count(*)::int AS n FROM inventory_movements WHERE reason='CANCELLATION'",
+          "SELECT COUNT(*) AS n FROM inventory_movements WHERE reason='CANCELLATION'",
         )
       ).rows[0].n,
     ).toBe(1);
@@ -403,10 +436,10 @@ describe('transactional orders', () => {
   test('cancels confirmed orders and preserves inventory when cancellation cannot fit', async () => {
     const o = (await buy()).body;
     await api('patch', `/orders/${o.id}/status`, 'admin').send({ status: 'CONFIRMED' });
-    await pool.query('UPDATE products SET stock=1000000 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=1000000 WHERE id=@p1', [product.id]);
     expect((await api('post', `/orders/${o.id}/cancel`)).status).toBe(409);
     expect((await api('get', `/orders/${o.id}`)).body.status).toBe('CONFIRMED');
-    await pool.query('UPDATE products SET stock=4 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=4 WHERE id=@p1', [product.id]);
     expect((await api('post', `/orders/${o.id}/cancel`)).status).toBe(200);
     expect(await stock(product.id)).toBe(5);
   });
@@ -469,8 +502,8 @@ describe('report date boundaries and rate limiting', () => {
         expect((await api('patch', `/orders/${id}/status`, 'admin').send({ status })).status).toBe(
           200,
         );
-    await pool.query("UPDATE orders SET delivered_at='2025-01-01T00:00:00Z' WHERE id=$1", [a.id]);
-    await pool.query("UPDATE orders SET delivered_at='2025-02-01T00:00:00Z' WHERE id=$1", [b.id]);
+    await pool.query("UPDATE orders SET delivered_at='2025-01-01T00:00:00' WHERE id=@p1", [a.id]);
+    await pool.query("UPDATE orders SET delivered_at='2025-02-01T00:00:00' WHERE id=@p1", [b.id]);
     const months = (await api('get', '/reports/monthly-sales', 'admin')).body;
     expect(months).toHaveLength(2);
     expect(months[1].change_from_previous_active_month_cents).toBe('2500');
@@ -480,6 +513,20 @@ describe('report date boundaries and rate limiting', () => {
       'admin',
     );
     expect(r.body[0]).toMatchObject({ revenue_cents: '2500', delivered_orders: 1 });
+  });
+  test('uses offset-aware report bounds below one millisecond', async () => {
+    const order = (await buy()).body;
+    for (const status of ['CONFIRMED', 'SHIPPED', 'DELIVERED']) {
+      const response = await api('patch', `/orders/${order.id}/status`, 'admin').send({ status });
+      expect(response.status).toBe(200);
+    }
+    await pool.query("UPDATE orders SET delivered_at='2025-01-01T00:00:00.0004567' WHERE id=@p1", [
+      order.id,
+    ]);
+    const range = 'from=2025-01-01T01:00:00.0004%2B01:00&to=2025-01-01T00:00:00.0005Z';
+    const result = await api('get', `/reports/revenue?${range}`, 'admin');
+    expect(result.status).toBe(200);
+    expect(result.body[0]).toEqual({ revenue_cents: '2500', delivered_orders: 1 });
   });
   test('auth endpoints enforce a rate limit', async () => {
     let limited = false;
@@ -500,7 +547,7 @@ describe('order creation idempotency', () => {
   test('retries return one order without rechecking changed stock/prices; metadata stays private', async () => {
     const a = await send('retry-1');
     expect(a.status).toBe(201);
-    await pool.query('UPDATE products SET stock=0,price_cents=9000 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=0,price_cents=9000 WHERE id=@p1', [product.id]);
     const b = await send('retry-1');
     expect(b.status).toBe(201);
     expect(b.body).toEqual(a.body);
@@ -530,14 +577,18 @@ describe('order creation idempotency', () => {
     expect(await count('orders')).toBe(1);
   });
   test('keys are scoped to customers and distinct keys/no key create independent orders', async () => {
+    await pool.query('UPDATE products SET stock=6 WHERE id=@p1', [product.id]);
     const a = await send('shared'),
       b = await send('shared', undefined, 'other');
     expect(a.body.id).not.toBe(b.body.id);
     expect(b.body.user_id).toBe(ids.other);
     expect((await send('different')).status).toBe(201);
+    const caseVariant = await send('Shared');
+    expect(caseVariant.status).toBe(201);
+    expect(caseVariant.body.id).not.toBe(a.body.id);
     expect((await buy()).status).toBe(201);
     expect((await buy()).status).toBe(201);
-    expect(await count('orders')).toBe(5);
+    expect(await count('orders')).toBe(6);
   });
   test('item ordering and UUID casing do not change canonical payload; cancellation is not a new purchase', async () => {
     const items = [
@@ -558,9 +609,9 @@ describe('order creation idempotency', () => {
   });
   test('failed transactions do not consume keys, and invalid keys are rejected', async () => {
     for (const key of ['', 'bad key', 'a'.repeat(129)]) expect((await send(key)).status).toBe(400);
-    await pool.query('UPDATE products SET stock=0 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=0 WHERE id=@p1', [product.id]);
     expect((await send('retry-failed')).status).toBe(409);
-    await pool.query('UPDATE products SET stock=5 WHERE id=$1', [product.id]);
+    await pool.query('UPDATE products SET stock=5 WHERE id=@p1', [product.id]);
     expect((await send('retry-failed')).status).toBe(201);
     expect(await count('orders')).toBe(1);
   });
@@ -569,7 +620,7 @@ describe('delivery-based sales dates', () => {
   test('creation and delivery in different months use the correct event in every report', async () => {
     const o = (await buy()).body;
     expect(o.delivered_at).toBeNull();
-    await pool.query("UPDATE orders SET created_at='2025-01-10T00:00:00Z' WHERE id=$1", [o.id]);
+    await pool.query("UPDATE orders SET created_at='2025-01-10T00:00:00' WHERE id=@p1", [o.id]);
     for (const status of ['CONFIRMED', 'SHIPPED', 'DELIVERED']) {
       const r = await api('patch', `/orders/${o.id}/status`, 'admin').send({ status });
       expect(r.status).toBe(200);
@@ -578,7 +629,7 @@ describe('delivery-based sales dates', () => {
         expect(r.body.delivered_at_estimated).toBe(false);
       } else expect(r.body.delivered_at).toBeNull();
     }
-    await pool.query("UPDATE orders SET delivered_at='2025-02-01T00:00:00Z' WHERE id=$1", [o.id]);
+    await pool.query("UPDATE orders SET delivered_at='2025-02-01T00:00:00' WHERE id=@p1", [o.id]);
     const jan = 'from=2025-01-01T00:00:00Z&to=2025-02-01T00:00:00Z',
       feb = 'from=2025-02-01T00:00:00Z&to=2025-03-01T00:00:00Z';
     const report = async (name, range) =>
@@ -594,6 +645,7 @@ describe('delivery-based sales dates', () => {
     const customer = (await report('customer-history', feb)).find((c) => c.id === ids.customer);
     expect(customer).toMatchObject({
       order_count: 0,
+      revenue_cents: '2500',
       lifetime_revenue_cents: '2500',
       last_order_at: null,
     });

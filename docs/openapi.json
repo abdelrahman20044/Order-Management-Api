@@ -1,9 +1,9 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Order Management API",
+    "title": "Order Management System",
     "version": "1.0.0",
-    "description": "Integer cents, raw PostgreSQL, atomic stock and refresh rotation. Admin operations require current database role=admin. See README for full operational semantics."
+    "description": "Integer cents, parameterized SQL Server queries, atomic stock and refresh rotation. Admin operations require current database role=admin. See README for full operational semantics."
   },
   "servers": [
     {
@@ -3738,7 +3738,7 @@
           "total_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           },
           "history": {
             "type": "array",
@@ -3788,7 +3788,7 @@
           "revenue_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           },
           "delivered_orders": {
             "type": "integer",
@@ -3815,12 +3815,12 @@
           "revenue_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           },
           "sales_rank": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           }
         },
         "required": ["id", "name", "units", "revenue_cents", "sales_rank"],
@@ -3851,7 +3851,7 @@
           "revenue_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           },
           "orders": {
             "type": "integer",
@@ -3901,10 +3901,16 @@
             "type": "integer",
             "minimum": 0
           },
+          "revenue_cents": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
+          },
           "lifetime_revenue_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint).",
+            "deprecated": true
           },
           "last_order_at": {
             "type": "string",
@@ -3912,7 +3918,14 @@
             "nullable": true
           }
         },
-        "required": ["id", "name", "order_count", "lifetime_revenue_cents", "last_order_at"],
+        "required": [
+          "id",
+          "name",
+          "order_count",
+          "revenue_cents",
+          "lifetime_revenue_cents",
+          "last_order_at"
+        ],
         "additionalProperties": false
       },
       "CustomerOrder": {
@@ -3929,7 +3942,7 @@
           "total_cents": {
             "type": "string",
             "pattern": "^[0-9]+$",
-            "description": "Integer cents serialized as a decimal string (PostgreSQL bigint)."
+            "description": "Integer cents serialized as a decimal string (SQL Server bigint)."
           },
           "created_at": {
             "type": "string",

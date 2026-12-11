@@ -1,6 +1,6 @@
-# Order Management API
+# Order Management System
 
-A production-minded portfolio backend that focuses on correct stock accounting, visible SQL, and testable business rules. Built with JavaScript ES modules, Node.js, Express 5, PostgreSQL 17, node-postgres, Zod, bcrypt, JWT, Pino, Jest and Supertest. No ORM.
+A production-minded portfolio backend that focuses on correct stock accounting, visible SQL, and testable business rules. Built with JavaScript ES modules, Node.js, Express 5, Microsoft SQL Server 2022, node-mssql, Zod, bcrypt, JWT, Pino, Jest and Supertest. No ORM.
 
 Customers browse a catalog and place or cancel their own orders. Admins maintain categories, products and inventory, advance orders, and inspect SQL sales reports. Money is in cents, in a single implicit currency (USD); there is no payment processor.
 
@@ -38,51 +38,53 @@ Seven application tables plus `schema_migrations`. UUID primary keys, foreign ke
 
 ## Run locally
 
-Requires Node >=22.13 (CI uses Node 22), npm, and PostgreSQL 17. These instructions are for other developers; cloud implementation and verification are recorded in [verification](docs/VERIFICATION.md).
+Requires Node.js 22.13+ (CI uses Node 22) and Microsoft SQL Server 2022. Start SQL Server first and set connection variables in `.env`.
 
-1. Copy `.env.example` to `.env`. Set `DATABASE_URL` to your PostgreSQL database, generate a strong `JWT_SECRET`, and set `SEED_PASSWORD` if using the optional seed. Never commit `.env`.
-2. `npm ci`
-3. `npm run migrate`
-4. Optional: `npm run seed` (development only).
-5. `npm run dev` or `npm start`.
-6. `GET /health` returns `{"status":"ok"}` after a database round trip.
+1. Copy `.env.example` to `.env`. Set your database credentials and a strong, random `JWT_SECRET`.
+2. Run `npm ci`.
+3. Run `npm run db:init` if the database does not exist and your operator login can create it. You can also provision the database separately.
+4. Run `npm run migrate` using a login with schema change permission.
+5. Optionally run `npm run seed` for local sample data.
+6. Run `npm run dev` or `npm start`. Check `GET /health` for a database round trip.
 
-The development seed creates `admin@example.com`, `maya@example.com`, and `omar@example.com`, all using **your** `SEED_PASSWORD`; it also creates three categories, five products, initial stock movements and four example orders. Re-running skips if users already exist. Do not seed production. The seed's base fixture is transactional; sample order creation follows through normal services. An interruption there can leave an incomplete example dataset, so use a fresh development database to regenerate it.
+The development seed creates `admin@example.com`, `maya@example.com` and `omar@example.com`, all using your `SEED_PASSWORD`. A single transaction creates the users, catalog, stock movements and four sample orders through the normal order services. Subsequent runs skip a database with users. The seed is disabled in production.
 
-Migrations run in filename order, record completion, and hold an advisory transaction lock. This initial migration is forward-only; rollback means restoring a backup or rebuilding a disposable development database. Never edit an already-applied migration; add a new file.
+Migrations run in filename order and record completion in the same transaction. A transaction-owned application lock serializes concurrent migrators. Apply new migrations before starting the API. Keep backups and use new forward migrations for follow-up schema changes.
 
 ### Docker Compose
 
-Copy `.env.example` to `.env`, replace `JWT_SECRET` with a random value and select a URL-safe `POSTGRES_PASSWORD`. `DATABASE_URL` is for host-side commands; Compose sets its own database hostname to `db`.
+Set `DB_PASSWORD` and `JWT_SECRET` in `.env`. Compose uses SQL Server 2022 Developer Edition for local development. It waits on a SQL health check, creates and migrates the configured database, then starts the API.
 
 ```sh
-docker compose up --build -d
-# Wait for db health, one-shot migration completion, then API health.
+docker compose up --build --wait
 docker compose ps -a
-docker compose logs api
-# Optional development seed, after setting SEED_PASSWORD in your local .env:
+# Optional sample data, after setting SEED_PASSWORD in .env
 docker compose run --rm -e SEED_PASSWORD api npm run seed
 docker compose down
 ```
 
-Compose defaults to development for HTTP testing. For production set `NODE_ENV=production`, use TLS at your reverse proxy, and use a strong database password, restricted network, backups and a least-privileged application database role. Production refresh cookies are `Secure` and require HTTPS. Do not expose PostgreSQL publicly; the example publishes it on loopback only. Persistent data survives `down`; `down -v` is destructive. The image runs as the `node` user and has a functional health check. Configure proxy trust in `src/app.js` for your actual trusted deployment hops before relying on client IP rate limiting behind a reverse proxy.
+Compose binds the API and SQL Server to loopback, uses the local self-signed database certificate and persists data in the `sqldata` volume. For a hosted deployment, configure a trusted SQL Server certificate and use a restricted application login with separate provisioning and migration credentials. The API container runs as `node`. Production refresh cookies require HTTPS. Configure proxy trust for your actual deployment before relying on client IP rate limiting behind a reverse proxy.
 
 ### Environment variables
 
-| Variable            | Purpose                                                                   |
-| ------------------- | ------------------------------------------------------------------------- |
-| `DATABASE_URL`      | Required PostgreSQL connection URL; use verified TLS for hosted databases |
-| `JWT_SECRET`        | Required, >=32 characters; use cryptographically random material          |
-| `NODE_ENV`          | development, test or production; default development                      |
-| `PORT`              | 1–65535; default 3000                                                     |
-| `CORS_ORIGINS`      | Comma-separated exact browser origins; default http://localhost:3000      |
-| `LOG_LEVEL`         | Pino level; default info                                                  |
-| `POSTGRES_PASSWORD` | Compose PostgreSQL credential; URL-safe characters in this example        |
-| `SEED_PASSWORD`     | Development seed only; 12–72 UTF-8 bytes                                  |
+| Variable                      | Purpose                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `DB_HOST`                     | SQL Server hostname. Default `localhost`.                                |
+| `DB_PORT`                     | SQL Server port. Default `1433`.                                         |
+| `DB_NAME`                     | Database name. Default `orders`.                                         |
+| `DB_USER`                     | SQL Server login. Compose uses the disposable development `sa` account.  |
+| `DB_PASSWORD`                 | SQL Server login password. Use a strong unique value.                    |
+| `DB_TRUST_SERVER_CERTIFICATE` | Defaults to `false`. Set `true` only for local self-signed certificates. |
+| `JWT_SECRET`                  | At least 32 characters of cryptographically random material.             |
+| `NODE_ENV`                    | development, test or production. Defaults to development.                |
+| `PORT`                        | API port for host-side commands. Default `3000`.                         |
+| `CORS_ORIGINS`                | Comma-separated browser origins. Default `http://localhost:3000`.        |
+| `LOG_LEVEL`                   | Pino level. Default info.                                                |
+| `SEED_PASSWORD`               | Development seed password, 12–72 UTF-8 bytes.                            |
 
 ## API reference
 
-All API routes start with `/api`. Use `Authorization: Bearer <accessToken>` for protected routes. Strict schemas reject unknown request fields. UUIDs are required for IDs. Update routes use full-resource `PUT`, not partial `PATCH`, except order status. All timestamps are ISO 8601 instants with timezone. Date ranges are **from inclusive, to exclusive**, using the event dates documented below.
+All API routes start with `/api`. Use `Authorization: Bearer <accessToken>` for protected routes. Strict schemas reject unknown request fields. UUIDs are required for IDs. Update routes use full-resource `PUT`, not partial `PATCH`, except order status. All timestamps are ISO 8601 instants with timezone. For product and category updates, omitting `active` preserves the current state. Public detail requests for deactivated categories return 404. Date ranges are **from inclusive, to exclusive**, using the event dates documented below.
 
 | Method       | Path                             | Access            | Purpose                                                      |
 | ------------ | -------------------------------- | ----------------- | ------------------------------------------------------------ |
@@ -91,7 +93,7 @@ All API routes start with `/api`. Use `Authorization: Bearer <accessToken>` for 
 | POST         | `/auth/refresh`                  | Cookie, limited   | Rotate refresh token                                         |
 | POST         | `/auth/logout`                   | Cookie, limited   | Revoke refresh family, clear cookie                          |
 | GET          | `/auth/me`                       | Signed in         | Current public user                                          |
-| GET          | `/categories`, `/categories/:id` | Public            | Active list; individual category also exposes active flag    |
+| GET          | `/categories`, `/categories/:id` | Public            | List and view active categories                              |
 | POST         | `/categories`                    | Admin             | name, optional active                                        |
 | PUT / DELETE | `/categories/:id`                | Admin             | Full update / deactivate                                     |
 | GET          | `/products`                      | Public            | Search, filter, paginate and sort active catalog             |
@@ -171,7 +173,7 @@ Content-Type: application/json
 }
 ```
 
-`bigint` money totals and report aggregates are decimal **strings**, preserving PostgreSQL precision; per-product integer prices are JSON numbers. Paginated catalog/order responses use `{data,total,page,limit}`. Reports return arrays.
+`bigint` money totals and report aggregates are decimal **strings**, preserving SQL Server precision; per-product integer prices are JSON numbers. Paginated catalog/order responses use `{data,total,page,limit}`. Reports return arrays.
 
 ## Authentication design
 
@@ -179,7 +181,7 @@ bcrypt cost 12; passwords are 12–72 UTF-8 bytes to avoid bcrypt truncation. Em
 
 Access JWTs expire in 15 minutes and validate algorithm, issuer, audience and signature. Roles come from the current database user, not stale JWT claims. Refresh tokens are 48 random bytes, stored only as SHA-256 hashes, and expire after seven days; rotation extends that window. Cookies are HttpOnly, SameSite=Strict and Secure in production. Authentication routes reject supplied browser origins outside the configured list. Access JWTs should stay in client memory; same-origin browsers should use credentials for cookies. No token in URLs or logs.
 
-A transaction locks each refresh token during rotation. Reusing a revoked token revokes the entire family **and commits that revocation before returning 401**. Clients must serialize refresh requests; concurrent refresh or retrying a consumed token intentionally invalidates the family. Logout revokes the family; existing access JWTs remain valid for at most 15 minutes. Add a denylist if immediate JWT revocation becomes a requirement. Schedule deletion of expired refresh rows according to a retention policy; replay detection needs revoked rows retained through their relevant lifetime. This sample uses a per-process auth limiter (100 requests/15 min/IP); use shared storage for multiple API instances.
+Rotation and logout acquire the same transaction-owned lock for the refresh family. Rotation re-reads the token after acquiring the lock. Reusing a revoked token revokes the entire family **and commits that revocation before returning 401**. Clients must serialize refresh requests; concurrent refresh or retrying a consumed token intentionally invalidates the family. Logout revokes the family; existing access JWTs remain valid for at most 15 minutes. Add a denylist if immediate JWT revocation becomes a requirement. Schedule deletion of expired refresh rows according to a retention policy; replay detection needs revoked rows retained through their relevant lifetime. This sample uses a per-process auth limiter (100 requests/15 min/IP); use shared storage for multiple API instances.
 
 ## Transactions and order lifecycle
 
@@ -193,47 +195,47 @@ CANCELLED → terminal
 
 Order creation validates at most 100 distinct product lines, locks product rows in ascending UUID order, checks active product/category and available stock, computes cents on the server, creates order/items, deducts stock, records movements and commits. Every statement uses the same checked-out connection. Any failure rolls back every write. No client price, total or duplicate line is accepted. `READ COMMITTED` plus row-level locks is enough for these stock invariants; a competing buyer waits, then observes updated stock.
 
-Cancellation locks the order first, checks owner and state, then locks all products in ascending UUID order, restores stock and appends status history in the same transaction. Repeated/concurrent cancellation returns 409 after the first succeeds; a uniqueness constraint also prevents duplicate restoration movements. Stock adjustments lock products and record audit movements transactionally. There is a maximum stock of 1,000,000; if restocking leaves insufficient capacity to restore cancelled items, cancellation fails atomically and an admin must first adjust stock.
+Cancellation takes an update lock on the order, checks owner and state, and restores product stock with conditional updates in the same UUID order used by order creation. It appends status history in the same transaction. Repeated/concurrent cancellation returns 409 after the first succeeds; a filtered unique index also prevents duplicate restoration movements. Stock adjustments lock products and record audit movements transactionally. There is a maximum stock of 1,000,000; if restocking leaves insufficient capacity to restore cancelled items, cancellation fails atomically and an admin must first adjust stock.
 
-Product price/deactivation updates also acquire PostgreSQL row locks through UPDATE. Category activation is checked at order creation's statement snapshot; a concurrent category deactivation may complete while an already-started purchase proceeds. This is an intentional catalog-visibility policy, not an inventory reservation. No network calls happen inside stock transactions. Deadlocks are reduced by lock order; lock/statement timeouts still produce retryable server errors. Clients can safely retry order creation with the same Idempotency-Key and items (see below).
+Order creation uses sequential point queries with `UPDLOCK` on products. An ordinary product update takes an exclusive lock and waits for the order transaction. Category visibility is checked during each product read. A category can still be deactivated after a purchase has read its active state. No network calls happen inside stock transactions. Deadlocks are reduced by lock order; lock/statement timeouts still produce retryable server errors. Clients can safely retry order creation with the same Idempotency-Key and items (see below).
 
 ## SQL reports and query plans
 
 Examples: `/api/reports/revenue?from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z`, `/api/reports/top-products?limit=5`, `/api/reports/low-stock?threshold=10`.
 
-Only delivered orders contribute revenue and sales units. Revenue and delivered-product sales use **delivered_at**, not order creation time. Monthly grouping uses UTC delivery months. Monthly comparisons use the previous month with sales, not necessarily the previous calendar month; missing months are not zero-filled. Reports exclude taxes, shipping, refunds and payment settlement. `npm run explain` executes real `EXPLAIN (ANALYZE, BUFFERS)` read queries. See [SQL.md](docs/SQL.md) and the recorded [plans](docs/EXPLAIN.txt); a tiny seed dataset cannot establish production throughput or justify removing indexes.
+Only delivered orders contribute revenue and sales units. Revenue and delivered-product sales use **delivered_at**, not order creation time. Monthly grouping uses UTC delivery months. Monthly comparisons use the previous month with sales, not necessarily the previous calendar month; missing months are not zero-filled. Reports exclude taxes, shipping, refunds and payment settlement. `npm run explain` requests estimated SQL Server plans through `SHOWPLAN_XML`. Run it with a login that has the database `SHOWPLAN` permission. See [SQL design and reports](docs/SQL.md).
 
 ## Tests and CI
 
-Use a **separate disposable** database with a name ending in `_test`; the suite truncates application tables. Never use your development or production database. Supply `DATABASE_URL` and `JWT_SECRET` for this database, then:
+Use a **separate disposable SQL Server database** with a name ending in `_test`. Test fixtures delete application rows. The migration test also creates and drops a uniquely named database on that instance, so the test login needs database creation and removal permissions. Point `DB_NAME` and the other connection variables at the test instance before running:
 
 ```sh
 npm ci
+npm run db:init
 npm run migrate
 npm run lint
-npm run test:coverage
 npm run format:check
+npm run docs:check
+npm run test:coverage
 ```
 
-`npm test` sets NODE_ENV=test and runs serially for repeatable resets. Tests use real PostgreSQL, no SQL mocks: auth, role restrictions, ownership, catalog, validation, price snapshots, last-unit overselling, reversed locks, audit inserts, stock adjustment, injected mid-transaction failure, cancellation races, lifecycle, reports and rate limiting. Fixtures hash one test password and create isolated users/products before every test; most feature tests sign test access JWTs, while the dedicated auth tests use real login/rotation/logout.
-
-GitHub Actions provisions PostgreSQL 17, installs the exact lockfile, migrates, lints and runs tests with coverage. Failure in any required step fails the job. See [verification](docs/VERIFICATION.md) for commands actually executed and CI access limitations.
+The Jest suite uses real SQL Server connections. It covers authentication, role and ownership checks, catalog visibility, price snapshots, inventory contention, transactional rollback after a late failure, cancellation races, idempotency, reports and migration backfill. GitHub Actions also validates Compose, builds the API image, starts SQL Server, checks API readiness and exercises migration and seed re-runs.
 
 ## Scope and future improvements
 
-This is production-minded, not production-certified. Add real payments/refunds, fulfillment addresses, multi-currency, email verification/reset, explicit admin provisioning, a shared rate-limit store, expiry cleanup, managed secrets, deployment automation, observability and backups before public operation. Offset pagination can drift during writes; use keyset pagination for large datasets. Count/page queries are separate snapshots. Substring ILIKE is fine for this small catalog; use pg_trgm/full-text search with measured demand. Database schema prevents invalid row values, while application transactions enforce cross-row totals and lifecycle rules; direct operator SQL can bypass those service invariants. Do not grant application users direct database access.
+This is production-minded, not production-certified. Add real payments/refunds, fulfillment addresses, multi-currency, email verification/reset, explicit admin provisioning, a shared rate-limit store, expiry cleanup, managed secrets, deployment automation, observability and backups before public operation. Offset pagination can drift during writes; use keyset pagination for large datasets. Count/page queries are separate snapshots. Catalog substring matching uses case-insensitive `LIKE`. Consider SQL Server full-text search if search requirements change. Database schema prevents invalid row values, while application transactions enforce cross-row totals and lifecycle rules; direct operator SQL can bypass those service invariants. Do not grant application users direct database access.
 
 See [LEARNING_GUIDE.md](LEARNING_GUIDE.md) for interview explanations and tradeoffs.
 
 ## Delivery dates and historical compatibility
 
-Migration `002_delivery_and_idempotency.sql` adds `delivered_at` and `delivered_at_estimated`. A successful SHIPPED → DELIVERED transaction records the server statement timestamp; other states have no delivery timestamp. Sales reports (`revenue`, `top-products`, `monthly-sales`) filter delivery time. An order created in January and delivered in February counts toward February sales. Half-open `[from,to)` ranges remain unchanged.
+Migration `002_delivery_and_idempotency.sql` adds `delivered_at` and `delivered_at_estimated`. A successful SHIPPED → DELIVERED transaction records a database UTC timestamp; other states have no delivery timestamp. Sales reports (`revenue`, `top-products`, `monthly-sales`) filter delivery time. An order created in January and delivered in February counts toward February sales. Half-open `[from,to)` ranges remain unchanged.
 
-Order lists, customer purchase lists and `order-counts` still measure **creation activity** using `created_at`. `customer-history` intentionally has two measures: `order_count`/`last_order_at` use creation dates, while `lifetime_revenue_cents` uses delivery dates (despite the legacy field name, supplied dates restrict that revenue). Customers with zero matching orders remain included. Low-stock remains a current snapshot. Monthly comparisons still compare active delivery months, without zero-filling gaps.
+Order lists, customer purchase lists and `order-counts` still measure **creation activity** using `created_at`. `customer-history` intentionally has two measures: `order_count`/`last_order_at` use creation dates, while `revenue_cents` uses delivery dates. The deprecated `lifetime_revenue_cents` response field remains as an alias with the same value. Customers with zero matching orders remain included. Low-stock remains a current snapshot. Monthly comparisons still compare active delivery months, without zero-filling gaps.
 
-For existing delivered orders the migration takes the latest valid timezone-qualified DELIVERED history timestamp. Missing or malformed history falls back to `updated_at` and sets `delivered_at_estimated=true`; that is an explicit estimate, not recovered historical truth. Reports include these estimated deliveries so existing revenue is not dropped. Non-delivered rows stay null. Operators may reconcile estimates with trustworthy external records and clear the flag. Existing history is retained. New database constraints enforce delivery/state consistency and a partial delivery-date index supports sales queries.
+For existing delivered orders the migration takes the latest valid timezone-qualified DELIVERED history timestamp. Missing or malformed history falls back to `updated_at` and sets `delivered_at_estimated=true`; that is an explicit estimate, not recovered historical truth. Reports include these estimated deliveries so existing revenue is not dropped. Non-delivered rows stay null. Operators may reconcile estimates with trustworthy external records and clear the flag. Existing history is retained. New database constraints enforce delivery/state consistency and a filtered delivery-date index supports sales queries.
 
-Apply migrations before starting the new application. Pause delivery transitions during rollout: old application versions cannot populate the newly required delivery timestamp. This is not a zero-downtime rolling migration. Migration backfills and index creation take locks; schedule appropriately for large databases and take a backup. Migration 001 is unchanged; no down migration is provided.
+The SQL Server migrations prepare the destination schema and support backfilling existing rows from migration 001. They do not copy data across engines. For an existing installation, arrange a planned cutover and data export/import that preserves IDs, token hashes, order history and timestamps, then reconcile inventory and report totals before switching traffic.
 
 ## Order creation idempotency
 
@@ -241,10 +243,10 @@ Send `Idempotency-Key: <unique-key>` with `POST /api/orders`. The header is opti
 
 The key is scoped to the authenticated user, so another customer's identical key cannot expose or reuse your order. The service hashes canonical validated items (sorted by normalized product UUID and quantity). Reordered items/UUID casing are equivalent; changing quantities or products with a used key returns **409 IDEMPOTENCY_CONFLICT**. Unknown fields and duplicate items remain invalid.
 
-A transaction-scoped PostgreSQL advisory lock serializes same-user/key requests before product locks, across API instances. After acquiring it, the service checks the previous committed order, then either replays it or creates the order/stock movements in the same transaction. A unique `(user_id,idempotency_key)` partial index is a second defense. Hash collisions in advisory-lock identity only serialize unrelated requests; exact key/user lookup still decides identity. Failed transactions consume no key. A timeout can be retried with the same key; the committed order, if any, will be found.
+A transaction-owned SQL Server application lock (`sp_getapplock`) serializes same-user/key requests before product locks, across API instances. After acquiring it, the service checks the previous committed order, then either replays it or creates the order/stock movements in the same transaction. A unique `(user_id,idempotency_key)` filtered index enforces the same identity at the database layer. The key column uses a binary collation for case-sensitive comparisons. Failed transactions consume no key. A timeout can be retried with the same key; the committed order, if any, will be found.
 
 First success and successful replays return **201**, the same order ID and original line prices. Replays return the order's **current state**, rather than an immutable cached HTTP response. A cancelled order stays cancelled on retry and stock is not deducted again; use a new key for a new purchase. Keys/hashes are internal and omitted from order responses. Keys are retained for the order's lifetime (no expiry or cleanup); do not put secrets or personal data in them. No additional table or dependency is needed.
 
-## Repository default branch
+## Previous PostgreSQL version
 
-The read-only remote HEAD check during this review reported `feature/order-management-api` as default, even though `main` now contains merged work. No repository settings were changed. To switch it on your iPhone: open the repository in Safari → **Settings → General → Default branch → edit → main → Update**. If the controls are hidden, Safari's page menu → **Request Desktop Website** may help. Repository admin permission is required. Set branch protection separately if desired; this change does not merge any pull request.
+The `postgresql-version` branch preserves the previous implementation, its setup instructions, and its verification records.

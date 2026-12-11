@@ -5,21 +5,12 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_USER: orders
-          POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: orders_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U orders -d orders_test"
-          --health-interval 5s --health-timeout 5s --health-retries 12
+    timeout-minutes: 15
     env:
-      NODE_ENV: test
-      DATABASE_URL: postgres://orders:ci-only-password@localhost:5432/orders_test
-      JWT_SECRET: ci-only-jwt-secret-with-at-least-32-characters
+      DB_NAME: orders_test
+      DB_HOST: 127.0.0.1
+      DB_USER: sa
+      DB_TRUST_SERVER_CERTIFICATE: 'true'
       LOG_LEVEL: silent
     steps:
       - uses: actions/checkout@v4
@@ -27,12 +18,44 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Generate disposable database and application credentials
+        run: |
+          sql_password="Ci9!$(openssl rand -hex 24)"
+          jwt_secret="$(openssl rand -hex 32)"
+          seed_password="$(openssl rand -hex 24)"
+          for secret in "$sql_password" "$jwt_secret" "$seed_password"; do
+            echo "::add-mask::$secret"
+          done
+          {
+            echo "DB_PASSWORD=$sql_password"
+            echo "JWT_SECRET=$jwt_secret"
+            echo "SEED_PASSWORD=$seed_password"
+          } >> "$GITHUB_ENV"
       - run: npm ci
-      - run: npm run migrate
       - run: npm run lint
       - run: npm run format:check
       - run: npm run docs:check
-      - run: npm run test:coverage
+      - name: Start SQL Server, migrations and API through Compose
+        id: database
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+          curl --fail --silent --show-error http://127.0.0.1:3000/health
+      - name: Verify repeatable migration and development seed
+        run: |
+          npm run migrate
+          npm run seed
+          npm run seed
+      - name: Verify estimated SQL Server query plans
+        run: |
+          npm run explain > /tmp/orders-plans.xml
+          grep -q ShowPlanXML /tmp/orders-plans.xml
+      - name: Run integration tests against SQL Server
+        if: ${{ !cancelled() && steps.database.outcome == 'success' }}
+        run: npm run test:coverage
+      - name: Show container status on failure
+        if: failure()
+        run: docker compose ps -a
       - uses: actions/upload-artifact@v4
         if: always()
         with:

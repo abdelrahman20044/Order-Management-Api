@@ -1,33 +1,40 @@
 import { pool } from '../db.js';
 import { requireFound } from '../errors.js';
 export const categories = async () =>
-  (await pool.query('SELECT * FROM categories WHERE active ORDER BY name')).rows;
+  (await pool.query('SELECT * FROM categories WHERE active=1 ORDER BY name')).rows;
 export async function category(id) {
-  return requireFound((await pool.query('SELECT * FROM categories WHERE id=$1', [id])).rows[0]);
+  return requireFound(
+    (await pool.query('SELECT * FROM categories WHERE id=@p1 AND active=1', [id])).rows[0],
+  );
 }
-export async function saveCategory(id, { name, active = true }) {
+export async function saveCategory(id, { name, active }) {
   return requireFound(
     (
       await pool.query(
         id
-          ? 'UPDATE categories SET name=$1,active=$2 WHERE id=$3 RETURNING *'
-          : 'INSERT INTO categories(name,active) VALUES($1,$2) RETURNING *',
-        id ? [name, active, id] : [name, active],
+          ? 'UPDATE categories SET name=@p1,active=COALESCE(@p2,active) OUTPUT inserted.* WHERE id=@p3'
+          : 'INSERT INTO categories(name,active) OUTPUT inserted.* VALUES(@p1,COALESCE(@p2,1))',
+        id ? [name, active ?? null, id] : [name, active ?? null],
       )
     ).rows[0],
   );
 }
 export async function deleteCategory(id) {
   requireFound(
-    (await pool.query('UPDATE categories SET active=false WHERE id=$1 RETURNING id', [id])).rows[0],
+    (await pool.query('UPDATE categories SET active=0 OUTPUT inserted.id WHERE id=@p1', [id]))
+      .rows[0],
   );
 }
 export async function products(q) {
-  const values = [q.q ? `%${q.q}%` : null, q.category_id ?? null, q.available ?? null];
-  const where = `p.active AND c.active AND ($1::text IS NULL OR p.name ILIKE $1 OR p.description ILIKE $1) AND ($2::uuid IS NULL OR p.category_id=$2) AND ($3::text IS NULL OR (p.stock>0)=($3='true'))`;
+  const values = [
+    q.q ? `%${q.q.replaceAll('[', '[[]')}%` : null,
+    q.category_id ?? null,
+    q.available === undefined ? null : q.available === 'true',
+  ];
+  const where = `p.active=1 AND c.active=1 AND (@p1 IS NULL OR p.name COLLATE Latin1_General_100_CI_AS_SC LIKE @p1 OR p.description COLLATE Latin1_General_100_CI_AS_SC LIKE @p1) AND (@p2 IS NULL OR p.category_id=@p2) AND (@p3 IS NULL OR CASE WHEN p.stock>0 THEN 1 ELSE 0 END=@p3)`;
   const total = (
     await pool.query(
-      `SELECT count(*)::int AS count FROM products p JOIN categories c ON c.id=p.category_id WHERE ${where}`,
+      `SELECT COUNT(*) AS count FROM products p JOIN categories c ON c.id=p.category_id WHERE ${where}`,
       values,
     )
   ).rows[0].count;
@@ -35,7 +42,7 @@ export async function products(q) {
   const sort = { name: 'p.name', price_cents: 'p.price_cents', created_at: 'p.created_at' }[q.sort];
   const data = (
     await pool.query(
-      `SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ${where} ORDER BY ${sort} ${q.direction === 'asc' ? 'ASC' : 'DESC'},p.id LIMIT $4 OFFSET $5`,
+      `SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE ${where} ORDER BY ${sort} ${q.direction === 'asc' ? 'ASC' : 'DESC'},p.id OFFSET @p5 ROWS FETCH NEXT @p4 ROWS ONLY`,
       [...values, q.limit, (q.page - 1) * q.limit],
     )
   ).rows;
@@ -45,20 +52,20 @@ export async function product(id) {
   return requireFound(
     (
       await pool.query(
-        'SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE p.id=$1 AND p.active AND c.active',
+        'SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id WHERE p.id=@p1 AND p.active=1 AND c.active=1',
         [id],
       )
     ).rows[0],
   );
 }
 export async function saveProduct(id, p) {
-  const vals = [p.category_id, p.name, p.description, p.price_cents, p.active ?? true];
+  const vals = [p.category_id, p.name, p.description, p.price_cents, p.active ?? null];
   return requireFound(
     (
       await pool.query(
         id
-          ? 'UPDATE products SET category_id=$1,name=$2,description=$3,price_cents=$4,active=$5 WHERE id=$6 RETURNING *'
-          : 'INSERT INTO products(category_id,name,description,price_cents,active) VALUES($1,$2,$3,$4,$5) RETURNING *',
+          ? 'UPDATE products SET category_id=@p1,name=@p2,description=@p3,price_cents=@p4,active=COALESCE(@p5,active) OUTPUT inserted.* WHERE id=@p6'
+          : 'INSERT INTO products(category_id,name,description,price_cents,active) OUTPUT inserted.* VALUES(@p1,@p2,@p3,@p4,COALESCE(@p5,1))',
         id ? [...vals, id] : vals,
       )
     ).rows[0],
@@ -66,6 +73,7 @@ export async function saveProduct(id, p) {
 }
 export async function deleteProduct(id) {
   requireFound(
-    (await pool.query('UPDATE products SET active=false WHERE id=$1 RETURNING id', [id])).rows[0],
+    (await pool.query('UPDATE products SET active=0 OUTPUT inserted.id WHERE id=@p1', [id]))
+      .rows[0],
   );
 }

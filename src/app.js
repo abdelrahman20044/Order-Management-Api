@@ -14,7 +14,7 @@ export const logger = pino({
   level: config.LOG_LEVEL,
   redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
 });
-pool.on('error', (error) => logger.error({ err: error }, 'Idle database client error'));
+pool.on('error', (error) => logger.error({ err: error }, 'Database pool error'));
 export const app = express();
 app.disable('x-powered-by');
 // Trust proxy remains false. Configure a precise trusted-hop policy for your deployment.
@@ -50,11 +50,11 @@ app.use((err, req, res, _next) => {
     status = 400;
     code = 'VALIDATION_ERROR';
     message = 'Invalid request';
-  } else if (err.code === '23505') {
+  } else if ([2601, 2627].includes(err.number)) {
     status = 409;
     code = 'CONFLICT';
     message = 'Resource already exists';
-  } else if (err.code === '23503') {
+  } else if (err.number === 547 && /FOREIGN KEY/i.test(err.message)) {
     status = 409;
     code = 'INVALID_REFERENCE';
     message = 'Related resource does not exist';
