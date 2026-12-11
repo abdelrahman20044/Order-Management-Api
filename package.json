@@ -1,5 +1,5 @@
 {
-  "name": "order-management-api",
+  "name": "order-management-system",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -12,13 +12,14 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "lint": "eslint .",
-    "test": "NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test": "node --experimental-vm-modules --import ./tests/environment.js node_modules/jest/bin/jest.js --runInBand",
     "test:coverage": "npm test -- --coverage",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "explain": "node scripts/explain.js",
     "docs:generate": "node scripts/generate-openapi.js",
-    "docs:check": "node scripts/check-openapi.js"
+    "docs:check": "node scripts/check-openapi.js",
+    "db:init": "node scripts/init-db.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
@@ -29,7 +30,7 @@
     "express-rate-limit": "^8.1.0",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "pg": "^8.16.0",
+    "mssql": "^12.2.0",
     "pino": "^10.0.0",
     "pino-http": "^11.0.0",
     "zod": "^4.1.0"
