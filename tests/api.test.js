@@ -563,12 +563,15 @@ describe('order creation idempotency', () => {
     expect(await count('orders')).toBe(1);
   });
   test('keys are scoped to customers and distinct keys/no key create independent orders', async () => {
+    await pool.query('UPDATE products SET stock=6 WHERE id=@p1', [product.id]);
     const a = await send('shared'),
       b = await send('shared', undefined, 'other');
     expect(a.body.id).not.toBe(b.body.id);
     expect(b.body.user_id).toBe(ids.other);
     expect((await send('different')).status).toBe(201);
-    expect((await send('Shared')).status).toBe(201);
+    const caseVariant = await send('Shared');
+    expect(caseVariant.status).toBe(201);
+    expect(caseVariant.body.id).not.toBe(a.body.id);
     expect((await buy()).status).toBe(201);
     expect((await buy()).status).toBe(201);
     expect(await count('orders')).toBe(6);
