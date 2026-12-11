@@ -7,8 +7,7 @@ function executor(connection) {
       const request = connection.request();
       for (const [index, value] of parameters.entries()) {
         const name = `p${index + 1}`;
-        if (value instanceof Date) request.input(name, sql.DateTime2(7), value);
-        else if (Number.isInteger(value) && (value > 2147483647 || value < -2147483648))
+        if (Number.isInteger(value) && (value > 2147483647 || value < -2147483648))
           request.input(name, sql.BigInt, value);
         else request.input(name, value);
       }
@@ -86,6 +85,14 @@ export function createPool(database = config.DB_NAME) {
 
 export const pool = createPool();
 export const transaction = pool.transaction;
+
+export function utcDateTime(value) {
+  if (value == null) return null;
+  // Use JavaScript to apply the offset, then retain the SQL datetime2 fractional precision.
+  const seconds = new Date(value).toISOString().slice(0, 19);
+  const fraction = value.match(/\.(\d+)/)?.[1] ?? '';
+  return `${seconds}.${fraction.padEnd(7, '0').slice(0, 7)}`;
+}
 
 export async function lockTransaction(db, resource) {
   await db.query(

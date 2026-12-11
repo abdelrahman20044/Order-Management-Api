@@ -514,6 +514,20 @@ describe('report date boundaries and rate limiting', () => {
     );
     expect(r.body[0]).toMatchObject({ revenue_cents: '2500', delivered_orders: 1 });
   });
+  test('uses offset-aware report bounds below one millisecond', async () => {
+    const order = (await buy()).body;
+    for (const status of ['CONFIRMED', 'SHIPPED', 'DELIVERED'])
+      expect(
+        (await api('patch', `/orders/${order.id}/status`, 'admin').send({ status })).status,
+      ).toBe(200);
+    await pool.query("UPDATE orders SET delivered_at='2025-01-01T00:00:00.0004567' WHERE id=@p1", [
+      order.id,
+    ]);
+    const range = 'from=2025-01-01T01:00:00.0004%2B01:00&to=2025-01-01T00:00:00.0005Z';
+    const result = await api('get', `/reports/revenue?${range}`, 'admin');
+    expect(result.status).toBe(200);
+    expect(result.body[0]).toEqual({ revenue_cents: '2500', delivered_orders: 1 });
+  });
   test('auth endpoints enforce a rate limit', async () => {
     let limited = false;
     for (let i = 0; i < 101; i++) {

@@ -1,4 +1,4 @@
-import { pool } from '../db.js';
+import { pool, utcDateTime } from '../db.js';
 import { requireFound, AppError } from '../errors.js';
 export function authorize(order, user) {
   if (user.role !== 'admin' && order.user_id !== user.id)
@@ -25,8 +25,8 @@ export async function list(q, user) {
   const values = [
     user.role === 'admin' ? null : user.id,
     q.status ?? null,
-    q.from ? new Date(q.from) : null,
-    q.to ? new Date(q.to) : null,
+    utcDateTime(q.from),
+    utcDateTime(q.to),
   ];
   const where =
     '(@p1 IS NULL OR user_id=@p1) AND (@p2 IS NULL OR status=@p2) AND (@p3 IS NULL OR created_at >= @p3) AND (@p4 IS NULL OR created_at < @p4)';

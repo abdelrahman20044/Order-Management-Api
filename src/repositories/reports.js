@@ -1,4 +1,4 @@
-import { pool } from '../db.js';
+import { pool, utcDateTime } from '../db.js';
 
 const dateRange = (column, from = '@p1', to = '@p2') =>
   `(${from} IS NULL OR ${column} >= ${from}) AND (${to} IS NULL OR ${column} < ${to})`;
@@ -44,7 +44,7 @@ export const reportSql = {
 
 export async function report(name, q) {
   if (name === 'low_stock') return (await pool.query(reportSql[name], [q.threshold, q.limit])).rows;
-  const parameters = [q.from ? new Date(q.from) : null, q.to ? new Date(q.to) : null];
+  const parameters = [utcDateTime(q.from), utcDateTime(q.to)];
   if (['top_products', 'customer_history'].includes(name)) parameters.push(q.limit);
   return (await pool.query(reportSql[name], parameters)).rows;
 }
@@ -55,14 +55,7 @@ export async function customerOrders(id, q) {
       `SELECT id,status,CONVERT(varchar(20),total_cents) AS total_cents,created_at FROM orders
        WHERE user_id=@p1 AND (@p2 IS NULL OR status=@p2) AND ${dateRange('created_at', '@p3', '@p4')}
        ORDER BY created_at DESC,id OFFSET @p6 ROWS FETCH NEXT @p5 ROWS ONLY`,
-      [
-        id,
-        q.status ?? null,
-        q.from ? new Date(q.from) : null,
-        q.to ? new Date(q.to) : null,
-        q.limit,
-        (q.page - 1) * q.limit,
-      ],
+      [id, q.status ?? null, utcDateTime(q.from), utcDateTime(q.to), q.limit, (q.page - 1) * q.limit],
     )
   ).rows;
 }
